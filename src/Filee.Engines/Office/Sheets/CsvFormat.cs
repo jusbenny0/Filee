@@ -162,20 +162,43 @@ internal static class CsvFormat
         return rows;
     }
 
-    /// <summary>The most frequent of comma, semicolon and tab outside quotes in the first lines.</summary>
+    /// <summary>The one of comma, semicolon and tab that splits the most rows at the start of the text into the same
+    /// number of columns, so commas in numbers or text don't outweigh it. The most frequent one wins a tie.</summary>
     internal static char DetectDelimiter(string text)
     {
+        char[] delimiters = [',', ';', '\t'];
         var sample = text.Length > 4096 ? text[..4096] : text;
-        var counts = new Dictionary<char, int> { [','] = 0, [';'] = 0, ['\t'] = 0 };
+        var rows = new List<int[]>();
+        var counts = new int[delimiters.Length];
         var quoted = false;
         foreach (var ch in sample)
         {
             if (ch == '"')
+            {
                 quoted = !quoted;
-            else if (!quoted && counts.ContainsKey(ch))
-                counts[ch]++;
+            }
+            else if (quoted)
+            {
+                continue;
+            }
+            else if (ch is '\r' or '\n')
+            {
+                rows.Add(counts);
+                counts = new int[delimiters.Length];
+            }
+            else if (Array.IndexOf(delimiters, ch) is >= 0 and var i)
+            {
+                counts[i]++;
+            }
         }
-        return counts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key == ',' ? 0 : 1).First().Key;
+        // The sample may end in the middle of a row.
+        if (sample.Length == text.Length || rows.Count == 0)
+            rows.Add(counts);
+        return Enumerable.Range(0, delimiters.Length)
+            .OrderByDescending(i => rows.Where(row => row[i] > 0).GroupBy(row => row[i]).Select(same => same.Count()).DefaultIfEmpty().Max())
+            .ThenByDescending(i => rows.Sum(row => row[i]))
+            .Select(i => delimiters[i])
+            .First();
     }
 
     private static string Quote(string value, char delimiter) =>
